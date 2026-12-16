@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Tests, training and live capture demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Unit tests
+        run: pytest -q
+      - name: Build C++ sniffer
+        run: make -C capture CXXFLAGS="-O2 -std=c++17 -Wall -Wextra -Werror"
+      - name: Generate data and train
+        run: |
+          python src/generate_data.py
+          python src/train.py
+          python src/validate_live.py
+      - name: Live capture on loopback (port scan must be detected)
+        run: sudo -E env "PATH=$PATH" demo/run_demo.sh
