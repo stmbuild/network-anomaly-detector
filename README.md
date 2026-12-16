@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/stmbuild/network-anomaly-detector/actions/workflows/ci.yml/badge.svg)](https://github.com/stmbuild/network-anomaly-detector/actions/workflows/ci.yml)
 
+*Originally built in 2025; cleaned up and published to GitHub in December 2026.*
+
 A cybersecurity project that classifies network traffic as **safe** or **unsafe** in real time. A C++ sniffer captures live packets and summarises them per source IP; a scikit-learn Random Forest scores each summary and raises an alert for suspicious hosts.
 
 ```
