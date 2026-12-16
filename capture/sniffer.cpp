@@ -10,6 +10,7 @@
 #include <netinet/tcp.h>
 #include <netinet/udp.h>
 #include <linux/if_packet.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <poll.h>
 #include <unistd.h>
@@ -61,7 +62,18 @@ int main(int argc, char** argv) {
     sll.sll_ifindex = if_nametoindex(iface);
     if (!sll.sll_ifindex) { fprintf(stderr, "unknown interface %s\n", iface); return 1; }
     if (bind(fd, (sockaddr*)&sll, sizeof sll) < 0) { perror("bind"); return 1; }
+
+    // A bigger receive buffer stops bursts (e.g. a fast port scan) from being dropped.
+    int rcvbuf = 8 * 1024 * 1024;
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVBUFFORCE, &rcvbuf, sizeof rcvbuf) < 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof rcvbuf);
     signal(SIGINT, on_sigint);
+
+    // On the loopback interface every packet is delivered twice (once outgoing,
+    // once incoming), so outgoing copies are skipped there to avoid double counting.
+    ifreq ifr{};
+    strncpy(ifr.ifr_name, iface, IFNAMSIZ - 1);
+    bool loopback = ioctl(fd, SIOCGIFFLAGS, &ifr) == 0 && (ifr.ifr_flags & IFF_LOOPBACK);
 
     printf("src_ip,packets,bytes,avg_pkt_size,syn_count,syn_ratio,unique_dst_ports,unique_dst_ips,pkts_per_sec\n");
     std::unordered_map<unsigned int, Stats> table;
@@ -72,8 +84,11 @@ int main(int argc, char** argv) {
     while (running) {
         pollfd p{fd, POLLIN, 0};
         if (poll(&p, 1, 200) > 0) {
-            ssize_t n = recv(fd, buf, sizeof buf, 0);
-            if (n >= (ssize_t)(sizeof(ether_header) + sizeof(iphdr))) {
+            sockaddr_ll from{};
+            socklen_t fromlen = sizeof from;
+            ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (sockaddr*)&from, &fromlen);
+            bool duplicate = loopback && from.sll_pkttype == PACKET_OUTGOING;
+            if (!duplicate && n >= (ssize_t)(sizeof(ether_header) + sizeof(iphdr))) {
                 auto* eth = (ether_header*)buf;
                 if (ntohs(eth->ether_type) == ETH_P_IP) {
                     auto* ip = (iphdr*)(buf + sizeof(ether_header));
@@ -100,6 +115,11 @@ int main(int argc, char** argv) {
             if (max_windows && ++done >= max_windows) break;
         }
     }
+    // Report kernel-side drops so it is clear when the capture missed packets.
+    tpacket_stats st{};
+    socklen_t stlen = sizeof st;
+    if (getsockopt(fd, SOL_PACKET, PACKET_STATISTICS, &st, &stlen) == 0)
+        fprintf(stderr, "captured %u packets, kernel dropped %u\n", st.tp_packets, st.tp_drops);
     close(fd);
     return 0;
 }
