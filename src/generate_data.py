@@ -9,6 +9,8 @@ distributions are designed to resemble those attack patterns. Swap in real
 flow data by producing a CSV with the same columns as features.FEATURES + label.
 """
 import argparse
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -57,10 +59,10 @@ def _exfil(rng, n):
 
 def _stealth_scan(rng, n):
     """Slow, low-volume scans that overlap with busy normal hosts."""
-    packets = rng.integers(25, 260, n)
-    avg = rng.normal(110, 60, n).clip(40, 400)
-    syn = (packets * rng.uniform(0.4, 0.9, n)).astype(int)
-    ports = rng.integers(6, 40, n)
+    packets = rng.integers(15, 240, n)
+    avg = rng.normal(100, 50, n).clip(40, 400)
+    syn = (packets * rng.uniform(0.35, 0.9, n)).astype(int)
+    ports = rng.integers(4, 40, n)
     ips = rng.integers(1, 5, n)
     secs = rng.uniform(6, 10, n)
     return packets, avg, syn, ports, ips, secs
@@ -74,6 +76,21 @@ def _busy_normal(rng, n):
     ports = rng.integers(2, 25, n)
     ips = rng.integers(2, 20, n)
     secs = rng.uniform(7, 10, n)
+    return packets, avg, syn, ports, ips, secs
+
+
+def _chatty_normal(rng, n):
+    """Legit hosts making many short connections (DNS, APIs, polling clients).
+
+    These look a lot like slow scans: small packets, a high share of SYNs and
+    several destination ports. They are what makes the problem non-trivial.
+    """
+    packets = rng.integers(15, 220, n)
+    avg = rng.normal(140, 60, n).clip(50, 400)
+    syn = (packets * rng.uniform(0.1, 0.55, n)).astype(int)
+    ports = rng.integers(2, 22, n)
+    ips = rng.integers(2, 12, n)
+    secs = rng.uniform(5, 10, n)
     return packets, avg, syn, ports, ips, secs
 
 
@@ -97,11 +114,13 @@ def _frame(parts, label):
 def generate(n_safe=6000, n_unsafe=2400, seed=42):
     rng = np.random.default_rng(seed)
     busy = n_safe // 8
+    chatty = n_safe // 8
     stealth = n_unsafe // 6
     k = (n_unsafe - stealth) // 3
     frames = [
-        _frame(_normal(rng, n_safe - busy), 0),
+        _frame(_normal(rng, n_safe - busy - chatty), 0),
         _frame(_busy_normal(rng, busy), 0),
+        _frame(_chatty_normal(rng, chatty), 0),
         _frame(_port_scan(rng, k), 1),
         _frame(_syn_flood(rng, k), 1),
         _frame(_exfil(rng, k), 1),
@@ -116,5 +135,7 @@ if __name__ == "__main__":
     ap.add_argument("--out", default="data/traffic_windows.csv")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args()
-    generate(seed=args.seed).to_csv(args.out, index=False)
-    print(f"wrote {args.out}")
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    df = generate(seed=args.seed)
+    df.to_csv(args.out, index=False)
+    print(f"wrote {len(df)} windows ({int(df['label'].sum())} unsafe) to {args.out}")
