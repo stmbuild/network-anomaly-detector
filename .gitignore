@@ -1,6 +1,6 @@
 __pycache__/
 *.pyc
-capture/sniffer
 .pytest_cache/
-data/*.csv
-models/*.joblib
+capture/sniffer
+data/
+models/
